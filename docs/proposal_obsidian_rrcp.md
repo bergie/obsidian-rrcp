@@ -37,25 +37,42 @@ Implement a local transport and spooling gateway inside Obsidian. This gateway c
 
 ## 4. Work Items
 
-- [ ] **Phase 1: Setup and Basic Connectivity**
-  - [ ] Create the Obsidian plugin scaffolding.
-  - [ ] Integrate `@reticulum/core` using an esbuild build script.
-  - [ ] Add a settings tab to configure the Reticulum WebSocket server URL and user identity.
-  - [ ] Verify websocket connection status and display it in the Obsidian status bar.
+- [x] **Phase 1: Setup and Basic Connectivity**
+  - [x] Create the Obsidian plugin scaffolding.
+  - [x] Integrate `@reticulum/core` using an esbuild build script.
+  - [x] Add a settings tab to configure the Reticulum WebSocket server URL and user identity.
+  - [x] Verify websocket connection status and display it in the Obsidian status bar.
 
-- [ ] **Phase 2: Filesystem Adapter and Spooler**
-  - [ ] Implement the custom `FS` interface wrapping `app.vault`.
-  - [ ] Port and bundle `@reticulum/rrcp` into the plugin.
-  - [ ] Initialize the local `spool/` directory structure within the Obsidian vault.
-  - [ ] Implement the `rrcp` queue listener to process outbound fetch jobs.
+- [x] **Phase 2: Filesystem Adapter and Spooler**
+  - [x] Implement the custom `FS` interface wrapping `app.vault`.
+  - [x] Port and bundle `@reticulum/rrcp` into the plugin.
+  - [x] Initialize the local `spool/` directory structure within the Obsidian vault.
+  - [x] Implement the `rrcp` queue listener to process outbound fetch jobs.
 
-- [ ] **Phase 3: Link Resolution and Interception**
-  - [ ] Monitor click events on external links within Obsidian views.
-  - [ ] Parse and canonicalize clicked URLs.
-  - [ ] Perform binary search queries on `var/cache/url.tsv`.
-  - [ ] Create and write `spool/out/fetch/<seq>.msg` files on cache misses.
-  - [ ] Trigger non-intrusive notifications inside Obsidian when files finish downloading.
+- [x] **Phase 3: Link Resolution and Interception**
+  - [x] Monitor click events on external links within Obsidian views.
+  - [x] Parse and canonicalize clicked URLs.
+  - [x] Perform binary search queries on `var/cache/url.tsv`.
+  - [x] Create and write `spool/out/fetch/<seq>.msg` files on cache misses.
+  - [x] Trigger non-intrusive notifications inside Obsidian when files finish downloading.
 
-- [ ] **Phase 4: Folder Sync Integration**
-  - [ ] Register folder shares for bidirectional sync using the `file-sync` profile.
+- [x] **Phase 4: Folder Sync Integration**
+  - [x] Register folder shares for bidirectional sync using the `file-sync` profile.
   - [ ] Test sync operations between Obsidian and a remote boat/shore node over a Reticulum WebSocket bridge.
+
+## 5. Implementation Status
+
+All four phases are implemented in the plugin. The plugin is a self-contained RRCP node: it provisions a leaf-node identity, announces a transport destination, and speaks the §4.1 Link/Request/Resource convergence layer and the §5 dispatcher directly to a peer `rrcpd` on the gateway side. No local transport daemon is needed.
+
+Landed scope beyond the original phases:
+
+- Multiple Reticulum interfaces (WebSocket first; other transports later on desktop).
+- The WASM stamp engine, so RNS 1.6.2 announce stamps stay on without freezing the tab.
+- Content-sync receiving: inbound batches apply into a local content store and pooled articles materialize once each as notes in `read-later/new/`.
+- A two-direction provisioning flow: the settings tab copies a grants bundle (device trust root plus fetch-share tokens) for the gateway operator, and accepts the operator's bundle back to mount the gateway-owned delivery areas.
+
+Open items:
+
+- The gateway must mount the `fetch-out` and `fetch-in` shares on its side (upstream change in volvelle-gateway, flagged not made).
+- Upstream flag: `requiredRelation("content-sync")` returns null, so content-sync jobs dispatch on link trust alone, without Dacar verification.
+- Phase 4's live test needs a manual Obsidian load against the configured gateway; every layer is covered by smoketests, but no real traffic has flowed yet.
