@@ -7,6 +7,7 @@
 import { Identity, Reticulum, toHex } from "@reticulum/core";
 import { WebSocketClientInterface } from "@reticulum/core/src/interfaces/websocket.js";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
+import { FetchQueue } from "./fetchqueue.js";
 import { VaultFs } from "./fs.js";
 import {
 	coerceInterfaces,
@@ -42,6 +43,9 @@ export default class RrcpPlugin extends Plugin {
 	/** @type {RrcpWorkspace|null} */
 	workspace = null;
 
+	/** @type {FetchQueue|null} */
+	queue = null;
+
 	/** @type {Identity|null} */
 	identity = null;
 
@@ -76,6 +80,10 @@ export default class RrcpPlugin extends Plugin {
 		this.setConnectionStatus("off");
 		await this.ensureIdentity();
 		await this.setupWorkspace();
+		this.drainCompletions();
+		this.registerInterval(
+			window.setInterval(() => void this.drainCompletions(), 5000),
+		);
 		this.addSettingTab(new RrcpSettingTab(this.app, this));
 		if (this.settings.interfaces.length > 0) {
 			await this.connectTransport();
@@ -103,20 +111,38 @@ export default class RrcpPlugin extends Plugin {
 			this.fs = new VaultFs(this.app.vault.adapter, this.settings.rootFolder);
 			this.workspace = new RrcpWorkspace(this.fs, this.settings.rootFolder);
 			await this.workspace.init();
+			this.queue = new FetchQueue(this.fs);
 		} catch (error) {
 			this.fs = null;
 			this.workspace = null;
+			this.queue = null;
 			new Notice("RRCP: could not create the workspace folder");
 			console.error("[obsidian-rrcp] workspace init failed", error);
 		}
 	}
 
-	// TODO Phase 2: queue listener for outbound fetch jobs (proposal §3.2)
-	// TODO Phase 3: external link interception, var/cache/url.tsv lookup, fetch job spooling (proposal §3.4)
+	// TODO Phase 3: external link interception, cache lookup at click time, fetch job spooling, completion notifications (proposal §3.4)
 	// TODO Phase 4: file-sync folder shares via the file-sync profile (proposal §3.3)
 	// TODO Later: Obsidian desktop runs in Electron with Node available —
 	// evaluate the TCP and other transports from @reticulum/node as additional
 	// interface types next to WebSocket.
+
+	/**
+	 * Drains inbound fetch completion records into the URL cache. Runs on a
+	 * slow interval; errors stay non-fatal.
+	 * @returns {Promise<void>}
+	 */
+	async drainCompletions() {
+		if (!this.queue) return;
+		try {
+			const { processed } = await this.queue.drainCompletions();
+			for (const record of processed) {
+				console.info("[obsidian-rrcp] fetch completion", record);
+			}
+		} catch (error) {
+			console.warn("[obsidian-rrcp] completion drain failed", error);
+		}
+	}
 
 	/**
 	 * Provisions the leaf-node identity: loads it from the plugin document on

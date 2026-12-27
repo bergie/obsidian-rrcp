@@ -8,3 +8,7 @@
 - Identity provisioning at plugin load, with the node hash and public key shown and copyable in the settings tab for Dacar capability grants.
 - Vault filesystem adapter implementing the RRCP FS contract over the vault, with every path kept inside the working root.
 - RRCP workspace init in the vault: fetch spool routes, the envelope spool, the URL cache folder, and the read-later drop folder. The working folder is configurable.
+- Spool message codec, ported from the gateway and byte-compatible in both directions.
+- URL canonicalization and the 64-bit FNV-1a `url_hash`, matching the gateway's normalization.
+- URL cache in `var/cache/url.tsv`, sorted ascending by hash for binary-search lookups.
+- Fetch queue listener: `reader/fetch` job files with per-route sequence numbers in `spool/out/fetch/`, and a completion drain that caches `DONE` and `REVERIFY` documents and removes processed records from `spool/in/fetch/`.

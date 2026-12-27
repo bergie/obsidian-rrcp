@@ -61,6 +61,12 @@ assert.deepEqual(
 // mkdir without recursive refuses to create parents implicitly.
 await assert.rejects(() => fs.mkdir("x/y/z"));
 
+// readFile normalizes a missing path to an ENOENT-coded error.
+await assert.rejects(
+	() => fs.readFile("a/b/missing"),
+	(error) => error.code === "ENOENT",
+);
+
 // Path safety: escapes, absolutes, dot segments, and backslashes all fail.
 for (const bad of [
 	"../escape",
