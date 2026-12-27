@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: EUPL-1.2
  */
 
-import { Identity, Reticulum } from "@reticulum/core";
+import { Identity, Reticulum, toHex } from "@reticulum/core";
 import { WebSocketClientInterface } from "@reticulum/core/src/interfaces/websocket.js";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { RnsStorageAdapter } from "./storage.js";
@@ -36,6 +36,12 @@ export default class RrcpPlugin extends Plugin {
 	/** @type {RnsStorageAdapter|null} */
 	storage = null;
 
+	/** @type {Identity|null} */
+	identity = null;
+
+	/** @type {boolean} */
+	identityFailed = false;
+
 	/** @type {Reticulum|null} */
 	rns = null;
 
@@ -53,6 +59,7 @@ export default class RrcpPlugin extends Plugin {
 		this.storage = new RnsStorageAdapter(this);
 		this.statusEl = this.addStatusBarItem();
 		this.setConnectionStatus("off");
+		await this.ensureIdentity();
 		this.addSettingTab(new RrcpSettingTab(this.app, this));
 		if (this.settings.serverUrl) {
 			await this.connectTransport();
@@ -73,17 +80,37 @@ export default class RrcpPlugin extends Plugin {
 	// to the WebSocket interface.
 
 	/**
+	 * Provisions the leaf-node identity: loads it from the plugin document on
+	 * later runs, generates and persists it on the first run (proposal §3.1).
+	 * Runs regardless of connectivity, so the identity can be shared for Dacar
+	 * capability grants before the transport connects.
+	 * @returns {Promise<void>}
+	 */
+	async ensureIdentity() {
+		if (this.identity || !this.storage) return;
+		try {
+			const identity = await Identity.loadOrGenerate(this.storage);
+			identity.setAppData("Obsidian RRCP");
+			this.identity = identity;
+			this.identityFailed = false;
+		} catch (error) {
+			this.identityFailed = true;
+			new Notice("RRCP: identity provisioning failed");
+			console.error("[obsidian-rrcp] identity provisioning failed", error);
+		}
+	}
+
+	/**
 	 * Starts the Reticulum engine and the WebSocket transport. The engine owns
-	 * the leaf-node identity (provisioned on first run and persisted through
-	 * the storage adapter) and the client interface (proposal §3.1).
+	 * the leaf-node identity and the client interface (proposal §3.1).
 	 * @returns {Promise<void>}
 	 */
 	async connectTransport() {
 		if (this.rns || !this.settings.serverUrl || !this.storage) return;
 		this.setConnectionStatus("connecting");
 		try {
-			const identity = await Identity.loadOrGenerate(this.storage);
-			identity.setAppData("Obsidian RRCP");
+			await this.ensureIdentity();
+			if (!this.identity) throw new Error("no identity available");
 			const rns = new Reticulum({ storageAdapter: this.storage });
 			this.rns = rns;
 			const iface = new WebSocketClientInterface({
@@ -197,5 +224,56 @@ class RrcpSettingTab extends PluginSettingTab {
 						await this.plugin.applyServerUrl(value);
 					}),
 			);
+		this.displayIdentitySection(containerEl);
+	}
+
+	/**
+	 * The node hash is the target of Dacar capability grants. The gateway
+	 * operator needs it to authorize this device for spool delivery (proposal
+	 * §3.1, rrcp SPEC §5).
+	 * @param {HTMLElement} containerEl
+	 * @returns {void}
+	 */
+	displayIdentitySection(containerEl) {
+		containerEl.createEl("h3", { text: "Identity" });
+		if (!this.plugin.identity) {
+			containerEl.createEl("p", {
+				text: this.plugin.identityFailed
+					? "Identity provisioning failed. Restart Obsidian to retry."
+					: "Provisioning identity…",
+			});
+			if (!this.plugin.identityFailed) {
+				void this.plugin.ensureIdentity().then(() => {
+					if (containerEl.isShown()) {
+						this.display();
+					}
+				});
+			}
+			return;
+		}
+		const identity = this.plugin.identity;
+		const rows = [
+			{
+				label: "Node hash",
+				desc: "Target of Dacar capability grants. Give this to the gateway operator.",
+				value: toHex(identity.identityHash),
+			},
+			{
+				label: "Public key",
+				desc: "Full public key of this identity, for announce verification.",
+				value: toHex(identity.publicKey),
+			},
+		];
+		for (const row of rows) {
+			const setting = new Setting(containerEl).setName(row.label);
+			setting.descEl.createEl("code", { text: row.value });
+			setting.descEl.appendText(` — ${row.desc}`);
+			setting.addButton((button) =>
+				button.setButtonText("Copy").onClick(async () => {
+					await navigator.clipboard.writeText(row.value);
+					new Notice(`${row.label} copied`);
+				}),
+			);
+		}
 	}
 }
