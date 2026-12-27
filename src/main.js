@@ -10,6 +10,7 @@ import { useWasmStamper } from "@reticulum/wasm-stamper";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { FetchQueue } from "./fetchqueue.js";
 import { VaultFs } from "./fs.js";
+import { buildGatewayBundle } from "./provision.js";
 import {
 	coerceInterfaces,
 	coercePeerHash,
@@ -371,14 +372,7 @@ export default class RrcpPlugin extends Plugin {
 	async startWire(rns) {
 		if (!this.workspace?.spool || !this.sync || !this.identity) return;
 		if (this.settings.peerHash.length === 0) return;
-		if (!this.settings.syncSalt) {
-			this.settings.syncSalt = generateSaltHex();
-			if (this.storage) {
-				await this.storage.update((doc) => {
-					doc.syncSalt = this.settings.syncSalt;
-				});
-			}
-		}
+		await this.ensureSyncSalt();
 		this.wire = await SyncWire.create({
 			spool: this.workspace.spool,
 			rns,
@@ -418,6 +412,47 @@ export default class RrcpPlugin extends Plugin {
 			await this.wire.announce();
 		} catch (error) {
 			console.warn("[obsidian-rrcp] announce failed", error);
+		}
+	}
+
+	/**
+	 * Generates the namespace salt once and persists it. The salt is part
+	 * of the device's cap-minting trust root (rrcp §9.4).
+	 * @returns {Promise<void>}
+	 */
+	async ensureSyncSalt() {
+		if (this.settings.syncSalt) return;
+		this.settings.syncSalt = generateSaltHex();
+		if (this.storage) {
+			await this.storage.update((doc) => {
+				doc.syncSalt = this.settings.syncSalt;
+			});
+		}
+	}
+
+	/**
+	 * Builds the grants bundle for the gateway operator and copies it to the
+	 * clipboard (proposal §3.3, rrcp §9.4 provisioning pair).
+	 * @returns {Promise<void>}
+	 */
+	async copyGatewayGrants() {
+		if (!this.identity) return;
+		if (this.settings.peerHash.length === 0) {
+			new Notice("RRCP: set the sync peer first");
+			return;
+		}
+		try {
+			await this.ensureSyncSalt();
+			const bundle = await buildGatewayBundle({
+				identity: this.identity,
+				saltHex: this.settings.syncSalt,
+				peerHash: this.settings.peerHash,
+			});
+			await navigator.clipboard.writeText(bundle);
+			new Notice("RRCP: gateway grants copied");
+		} catch (error) {
+			console.error("[obsidian-rrcp] grant minting failed", error);
+			new Notice("RRCP: could not build the grants bundle");
 		}
 	}
 
@@ -578,6 +613,16 @@ class RrcpSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						await this.plugin.applyPeerHash(value.trim());
 					}),
+			);
+		new Setting(containerEl)
+			.setName("Grants for the gateway")
+			.setDesc(
+				"Copies the provisioning bundle — device trust root and share grants — for the gateway operator.",
+			)
+			.addButton((button) =>
+				button.setButtonText("Copy grants").onClick(async () => {
+					await this.plugin.copyGatewayGrants();
+				}),
 			);
 		containerEl.createEl("h3", { text: "Workspace" });
 		new Setting(containerEl)
