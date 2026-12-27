@@ -16,6 +16,20 @@
 const BACKSLASH = /\\/;
 
 /**
+ * Type guard for node-style ENOENT errors, which VaultFs produces for every
+ * missing-path probe (stat, readFile, unlink).
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isEnoent(error) {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		/** @type {{code?: unknown}} */ (error).code === "ENOENT"
+	);
+}
+
+/**
  * Validates a relative path and returns its clean segments. Dot segments,
  * empty segments, absolute paths, and backslashes are rejected, so no
  * resolved path can escape the working root.
@@ -51,6 +65,20 @@ function toBuffer(data) {
 	const copy = new ArrayBuffer(data.byteLength);
 	new Uint8Array(copy).set(data);
 	return copy;
+}
+
+/**
+ * Builds the node-style ENOENT error for a missing path.
+ * @param {string} path
+ * @returns {Error & {code: string}}
+ */
+function enoent(path) {
+	return Object.assign(
+		new Error(`ENOENT: no such file or directory: ${path}`),
+		{
+			code: "ENOENT",
+		},
+	);
 }
 
 export class VaultFs {
@@ -117,7 +145,14 @@ export class VaultFs {
 
 	/** @param {string} path @returns {Promise<Uint8Array>} */
 	async readFile(path) {
-		return new Uint8Array(await this.adapter.readBinary(this.resolve(path)));
+		try {
+			return new Uint8Array(await this.adapter.readBinary(this.resolve(path)));
+		} catch (error) {
+			// Normalize the adapter's failure into node semantics: a missing
+			// file is always an ENOENT-coded error, whatever the adapter threw.
+			if (await this.existsPath(path)) throw error;
+			throw enoent(path);
+		}
 	}
 
 	/** @param {string} path @param {Uint8Array} data @returns {Promise<void>} */
@@ -139,10 +174,7 @@ export class VaultFs {
 	async stat(path) {
 		const info = await this.adapter.stat(this.resolve(path));
 		if (info === null) {
-			throw Object.assign(
-				new Error(`ENOENT: no such file or directory: ${path}`),
-				{ code: "ENOENT" },
-			);
+			throw enoent(path);
 		}
 		return {
 			isDirectory: () => info.type === "folder",
@@ -159,10 +191,7 @@ export class VaultFs {
 	async unlink(path) {
 		const info = await this.adapter.stat(this.resolve(path));
 		if (info === null) {
-			throw Object.assign(
-				new Error(`ENOENT: no such file or directory: ${path}`),
-				{ code: "ENOENT" },
-			);
+			throw enoent(path);
 		}
 		if (info.type === "folder") {
 			throw Object.assign(
@@ -171,6 +200,15 @@ export class VaultFs {
 			);
 		}
 		await this.adapter.remove(this.resolve(path));
+	}
+
+	/**
+	 * Probes whether a path exists, through the adapter's stat contract.
+	 * @param {string} path
+	 * @returns {Promise<boolean>}
+	 */
+	async existsPath(path) {
+		return (await this.adapter.stat(this.resolve(path))) !== null;
 	}
 
 	/**
