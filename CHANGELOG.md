@@ -21,3 +21,4 @@
 - Gateway provisioning paste-in: the operator's bundle anchors the gateway owner under the shared trust-domain salt, mounts the provisioned delivery areas (`gateway-books`, `gateway-doc`, `gateway-img`, `gateway-opds`) on the wire, and verifies inbound caps from both owners.
 - Content-sync receiving: inbound batches apply into the local content store (`content/web/`), and pooled articles materialize once each as notes in `read-later/new/` with frontmatter carrying the source URL from the cache and the pool revision.
 - Release machinery aligned with obsidian-volvelle-annotations: EUPL license text, manifest version sync on `npm version`, rebased versions.json bookkeeping on release, and the author URL in the manifest.
+- Reviewed release flow: releases publish under the bare version tag (the community directory convention) with build-provenance attestations.
