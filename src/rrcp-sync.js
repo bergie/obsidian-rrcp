@@ -40,7 +40,9 @@ import * as indexSource from "../node_modules/@reticulum/rrcp/src/sync/index.js"
  * @property {string} share share name
  * @property {string} root share root
  * @property {string} node version-vector node name
+ * @property {number} seq share sequence for replay-safe manifests
  * @property {Record<string, SyncFileEntry>} entries path → entry
+ * @property {() => void} bumpSeq advance the share sequence
  * @property {() => string} serialize ndb serialization for persistence
  */
 
@@ -59,13 +61,24 @@ import * as indexSource from "../node_modules/@reticulum/rrcp/src/sync/index.js"
  */
 
 /**
+ * One scanner pass result (sync/scanner.js ScanResult).
+ *
+ * @typedef {Object} SyncScanResult
+ * @property {string[]} changed paths that are new or changed locally
+ */
+
+/**
  * A sync engine bound to one share.
  *
  * @typedef {Object} SyncEngineInstance
- * @property {() => Promise<void>} scan walk the share root, bump entries
+ * @property {SyncIndexInstance} index the share index
+ * @property {() => Promise<SyncScanResult>} scan walk the share root, bump entries
  * @property {() => Promise<void>} persist atomically write the index
  * @property {() => Uint8Array} manifestPayload sync-manifest payload bytes
  * @property {(payload: Uint8Array) => Promise<SyncManifestDecision>} receiveManifest
+ * @property {(paths: string[]) => Promise<Uint8Array>} buildPullDelta
+ * @property {(entries: string[]) => Promise<Uint8Array>} buildPushDelta
+ * @property {(payload: Uint8Array) => Promise<unknown>} applyDelta
  */
 
 /**
