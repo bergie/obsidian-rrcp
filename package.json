@@ -23,6 +23,7 @@
 	},
 	"dependencies": {
 		"@reticulum/core": "^0.11.0",
-		"@reticulum/rrcp": "^0.4.3"
+		"@reticulum/rrcp": "^0.4.3",
+		"@reticulum/wasm-stamper": "^0.11.0"
 	}
 }

@@ -6,6 +6,7 @@
 
 import { Identity, Reticulum, toHex } from "@reticulum/core";
 import { WebSocketClientInterface } from "@reticulum/core/src/interfaces/websocket.js";
+import { useWasmStamper } from "@reticulum/wasm-stamper";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { FetchQueue } from "./fetchqueue.js";
 import { VaultFs } from "./fs.js";
@@ -83,6 +84,11 @@ export default class RrcpPlugin extends Plugin {
 	statusEl = null;
 
 	async onload() {
+		// RNS 1.6.2 announce and path-request stamps are proof-of-work; the
+		// default WebCrypto engine would mine the first announce inline for
+		// tens of seconds. The WASM engine keeps stamps on (spec-correct,
+		// fleet-consistent) with main-thread blocks bounded at ~8 ms.
+		useWasmStamper();
 		const data = await this.loadData();
 		if (Array.isArray(data?.interfaces)) {
 			this.settings.interfaces = coerceInterfaces(data.interfaces);
