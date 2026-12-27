@@ -14,3 +14,4 @@
 - Fetch queue listener: `reader/fetch` job files with per-route sequence numbers in `spool/out/fetch/`, and a completion drain that caches `DONE` and `REVERIFY` documents and removes processed records from `spool/in/fetch/`.
 - External link interception: a click on an `http`, `https`, `gemini`, or `bon` link queues a fetch job on a cache miss, deduplicated by canonical hash. The link itself opens normally. The gateway fetches; the plugin never touches the network for page retrieval.
 - Non-intrusive completion notices for fetched, reverified, browser-gated, and failed fetches.
+- File-sync share mounts over the vault filesystem: the `fetch-out` and `fetch-in` spool routes and the `gateway-books`, `gateway-doc`, `gateway-img`, and `gateway-opds` delivery areas, each with a persisted share index keyed on the device identity. Scans ride two cadences, so restarts do not re-version files and large area files stay off the fast path.

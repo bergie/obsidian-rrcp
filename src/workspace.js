@@ -17,6 +17,11 @@ export const WORKSPACE_PATHS = {
 	rrcpSpool: "rrcp-spool",
 	cacheDir: "var/cache",
 	readLaterNew: "read-later/new",
+	books: "books",
+	doc: "doc",
+	img: "img",
+	opds: "opds",
+	state: "state",
 };
 
 export class RrcpWorkspace {

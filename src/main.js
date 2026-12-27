@@ -14,6 +14,7 @@ import {
 	DEFAULT_GATEWAY_URL,
 	DEFAULT_SETTINGS,
 } from "./settings.js";
+import { SyncMounts } from "./shares.js";
 import { RnsStorageAdapter } from "./storage.js";
 import { DEFAULT_ROOT, RrcpWorkspace } from "./workspace.js";
 
@@ -53,6 +54,9 @@ export default class RrcpPlugin extends Plugin {
 	/** @type {FetchQueue|null} */
 	queue = null;
 
+	/** @type {SyncMounts|null} */
+	sync = null;
+
 	/** @type {Identity|null} */
 	identity = null;
 
@@ -88,8 +92,15 @@ export default class RrcpPlugin extends Plugin {
 		await this.ensureIdentity();
 		await this.setupWorkspace();
 		this.drainCompletions();
+		this.scanShares();
 		this.registerInterval(
-			window.setInterval(() => void this.drainCompletions(), 5000),
+			window.setInterval(() => {
+				void this.drainCompletions();
+				void this.scanShares("routes");
+			}, 5000),
+		);
+		this.registerInterval(
+			window.setInterval(() => void this.scanShares("areas"), 60000),
 		);
 		this.registerDomEvent(
 			document,
@@ -125,10 +136,18 @@ export default class RrcpPlugin extends Plugin {
 			this.workspace = new RrcpWorkspace(this.fs, this.settings.rootFolder);
 			await this.workspace.init();
 			this.queue = new FetchQueue(this.fs);
+			// Sync mounts need the identity: the version-vector node name is the
+			// identity hash, so it stays stable for the life of the identity.
+			if (this.identity) {
+				this.sync = new SyncMounts(this.fs, toHex(this.identity.identityHash));
+				await this.sync.load();
+				await this.sync.scanRoutes();
+			}
 		} catch (error) {
 			this.fs = null;
 			this.workspace = null;
 			this.queue = null;
+			this.sync = null;
 			new Notice("RRCP: could not create the workspace folder");
 			console.error("[obsidian-rrcp] workspace init failed", error);
 		}
@@ -211,6 +230,23 @@ export default class RrcpPlugin extends Plugin {
 			}
 		} catch (error) {
 			console.warn("[obsidian-rrcp] completion drain failed", error);
+		}
+	}
+
+	/**
+	 * Scans the file-sync share indexes. Routes ride the fast cadence, the
+	 * delivery areas the slow one (proposal §3.3). Errors stay non-fatal.
+	 * @param {"routes"|"areas"|"all"} [group]
+	 * @returns {Promise<void>}
+	 */
+	async scanShares(group = "all") {
+		if (!this.sync) return;
+		try {
+			if (group === "routes") await this.sync.scanRoutes();
+			else if (group === "areas") await this.sync.scanAreas();
+			else await this.sync.scanAll();
+		} catch (error) {
+			console.warn("[obsidian-rrcp] share scan failed", error);
 		}
 	}
 
