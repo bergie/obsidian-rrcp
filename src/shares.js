@@ -103,6 +103,10 @@ export class SyncMounts {
 			try {
 				const bytes = await this.fs.readFile(persistPath);
 				index = SyncIndex.parse(DECODER.decode(bytes));
+				// The persisted header records the saving node's name; this
+				// node's own counter key must be its own node name (rrcpd
+				// convention).
+				index.node = this.node;
 			} catch (error) {
 				if (!isEnoent(error)) throw error;
 				index = new SyncIndex(

@@ -21,12 +21,16 @@ export const DEFAULT_GATEWAY_URL = "wss://cloud.lille-oe.de";
  * @typedef {object} RrcpSettings
  * @property {InterfaceSettings[]} interfaces - Reticulum interfaces to dial.
  * @property {string} rootFolder - Vault folder that holds the RRCP workspace.
+ * @property {string} peerHash - Transport destination hash of the sync peer.
+ * @property {string} syncSalt - 64-hex namespace salt for cap minting.
  */
 
 /** @type {RrcpSettings} */
 export const DEFAULT_SETTINGS = {
 	interfaces: [{ type: "websocket", url: DEFAULT_GATEWAY_URL }],
 	rootFolder: DEFAULT_ROOT,
+	peerHash: "",
+	syncSalt: "",
 };
 
 /**
@@ -48,4 +52,36 @@ export function coerceInterfaces(value) {
 		result.push({ type: "websocket", url: record.url });
 	}
 	return result;
+}
+
+const HASH32_RE = /^[0-9a-f]{32}$/;
+const SALT_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Coerces a persisted peer transport destination hash. Invalid values
+ * become the empty string (no peer).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function coercePeerHash(value) {
+	return typeof value === "string" && HASH32_RE.test(value) ? value : "";
+}
+
+/**
+ * Coerces a persisted namespace salt. Invalid values become the empty
+ * string (no salt yet).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function coerceSalt(value) {
+	return typeof value === "string" && SALT_RE.test(value) ? value : "";
+}
+
+/**
+ * Generates a fresh 64-hex namespace salt for cap minting.
+ * @returns {string}
+ */
+export function generateSaltHex() {
+	const bytes = crypto.getRandomValues(new Uint8Array(32));
+	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }

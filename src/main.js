@@ -11,11 +11,15 @@ import { FetchQueue } from "./fetchqueue.js";
 import { VaultFs } from "./fs.js";
 import {
 	coerceInterfaces,
+	coercePeerHash,
+	coerceSalt,
 	DEFAULT_GATEWAY_URL,
 	DEFAULT_SETTINGS,
+	generateSaltHex,
 } from "./settings.js";
 import { SyncMounts } from "./shares.js";
 import { RnsStorageAdapter } from "./storage.js";
+import { SyncWire } from "./syncwire.js";
 import { DEFAULT_ROOT, RrcpWorkspace } from "./workspace.js";
 
 /** @typedef {import('./settings.js').InterfaceSettings} InterfaceSettings */
@@ -86,6 +90,8 @@ export default class RrcpPlugin extends Plugin {
 		if (typeof data?.rootFolder === "string" && data.rootFolder.length > 0) {
 			this.settings.rootFolder = data.rootFolder;
 		}
+		this.settings.peerHash = coercePeerHash(data?.peerHash);
+		this.settings.syncSalt = coerceSalt(data?.syncSalt);
 		this.storage = new RnsStorageAdapter(this);
 		this.statusEl = this.addStatusBarItem();
 		this.setConnectionStatus("off");
@@ -97,7 +103,11 @@ export default class RrcpPlugin extends Plugin {
 			window.setInterval(() => {
 				void this.drainCompletions();
 				void this.scanShares("routes");
+				void this.runWirePass();
 			}, 5000),
+		);
+		this.registerInterval(
+			window.setInterval(() => void this.announceWire(), 30000),
 		);
 		this.registerInterval(
 			window.setInterval(() => void this.scanShares("areas"), 60000),
@@ -311,6 +321,7 @@ export default class RrcpPlugin extends Plugin {
 			if (this.onlineIfaces.size === 0) {
 				throw new Error("no interface connected");
 			}
+			await this.startWire(rns);
 		} catch (error) {
 			new Notice("RRCP: could not reach any Reticulum server");
 			console.error("[obsidian-rrcp] transport connect failed", error);
@@ -338,6 +349,87 @@ export default class RrcpPlugin extends Plugin {
 		this.setConnectionStatus(
 			this.settings.interfaces.length > 0 ? "offline" : "off",
 		);
+		this.wire = null;
+	}
+
+	/** @type {SyncWire|null} */
+	wire = null;
+
+	/**
+	 * Boots the sync wire once the engine is live: the plugin's RRCP node
+	 * role against the configured rrcpd peer (SPEC §4.1, proposal §3.3).
+	 * The namespace salt generates once and persists with the settings.
+	 * @param {Reticulum} rns
+	 * @returns {Promise<void>}
+	 */
+	async startWire(rns) {
+		if (!this.workspace?.spool || !this.sync || !this.identity) return;
+		if (this.settings.peerHash.length === 0) return;
+		if (!this.settings.syncSalt) {
+			this.settings.syncSalt = generateSaltHex();
+			if (this.storage) {
+				await this.storage.update((doc) => {
+					doc.syncSalt = this.settings.syncSalt;
+				});
+			}
+		}
+		this.wire = await SyncWire.create({
+			spool: this.workspace.spool,
+			rns,
+			identity: this.identity,
+			shares: this.sync.mounts
+				.filter((mount) => mount.route)
+				.map((mount) => ({ share: mount.share, engine: mount.engine })),
+			peerHash: this.settings.peerHash,
+			saltHex: this.settings.syncSalt,
+		});
+		await this.wire.announce();
+	}
+
+	/**
+	 * One wire pass: dial the peer, push share changes, drain the spool.
+	 * Errors stay non-fatal.
+	 * @returns {Promise<void>}
+	 */
+	async runWirePass() {
+		if (!this.wire) return;
+		try {
+			await this.wire.ensureLink();
+			await this.wire.syncCycle();
+			await this.wire.pump();
+		} catch (error) {
+			console.warn("[obsidian-rrcp] wire pass failed", error);
+		}
+	}
+
+	/**
+	 * Re-announces the sync destination. Errors stay non-fatal.
+	 * @returns {Promise<void>}
+	 */
+	async announceWire() {
+		if (!this.wire) return;
+		try {
+			await this.wire.announce();
+		} catch (error) {
+			console.warn("[obsidian-rrcp] announce failed", error);
+		}
+	}
+
+	/**
+	 * Persists a new sync peer hash; the live wire picks it up per pass.
+	 * @param {string} hash
+	 * @returns {Promise<void>}
+	 */
+	async applyPeerHash(hash) {
+		this.settings.peerHash = coercePeerHash(hash);
+		if (this.storage) {
+			await this.storage.update((doc) => {
+				doc.peerHash = this.settings.peerHash;
+			});
+		}
+		if (this.wire) {
+			this.wire.peerHash = this.settings.peerHash;
+		}
 	}
 
 	/**
@@ -467,6 +559,20 @@ class RrcpSettingTab extends PluginSettingTab {
 		containerEl.createEl("h2", { text: "Reticulum RRCP settings" });
 		this.displayInterfacesSection(containerEl);
 		this.displayIdentitySection(containerEl);
+		containerEl.createEl("h3", { text: "Sync" });
+		new Setting(containerEl)
+			.setName("Sync peer destination hash")
+			.setDesc(
+				"Transport destination hash (32 hex) of the rrcpd daemon on the gateway.",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder("00000000000000000000000000000000")
+					.setValue(this.plugin.settings.peerHash)
+					.onChange(async (value) => {
+						await this.plugin.applyPeerHash(value.trim());
+					}),
+			);
 		containerEl.createEl("h3", { text: "Workspace" });
 		new Setting(containerEl)
 			.setName("Working folder")
