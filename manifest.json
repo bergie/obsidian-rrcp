@@ -5,5 +5,6 @@
 	"minAppVersion": "1.4.0",
 	"description": "Reticulum RRCP sync and spooler gateway for Obsidian: folder sync over a Reticulum WebSocket transport, deferred web fetch spooling, and cached link resolution. Never edits the note text.",
 	"author": "bergie",
+	"authorUrl": "https://github.com/bergie",
 	"isDesktopOnly": false
 }

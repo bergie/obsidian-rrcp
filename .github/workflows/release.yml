@@ -45,6 +45,10 @@ jobs:
         run: |
           version=$(node -p "require('./manifest.json').version")
           minapp=$(node -p "require('./manifest.json').minAppVersion")
+          # Rebase the versions.json bookkeeping onto origin/main: the tag
+          # commit may not be an ancestor of main (corrected releases).
+          git fetch origin main
+          git checkout -B versions-update origin/main
           node -e "
             const fs = require('fs');
             const path = 'versions.json';
@@ -55,8 +59,12 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git add versions.json
-          git commit -m "Record version $version in versions.json"
-          git push origin HEAD:main
+          if git diff --cached --quiet; then
+            echo "versions.json already contains $version"
+          else
+            git commit -m "Record version $version in versions.json"
+            git push origin HEAD:main
+          fi
 
       - name: Create GitHub release
         uses: ncipollo/release-action@v1
