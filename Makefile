@@ -36,7 +36,7 @@ test: node_modules/.install-stamp
 	done
 
 lint:
-	$(BIOME) check --write src test
+	$(BIOME) check --write src test scripts
 
 clean:
 	rm -f main.js
