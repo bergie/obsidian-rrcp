@@ -23,6 +23,7 @@ export const DEFAULT_GATEWAY_URL = "wss://cloud.lille-oe.de";
  * @property {string} rootFolder - Vault folder that holds the RRCP workspace.
  * @property {string} peerHash - Transport destination hash of the sync peer.
  * @property {string} syncSalt - 64-hex namespace salt for cap minting.
+ * @property {string} gatewayProvisioning - Pasted provisioning bundle from the gateway operator.
  */
 
 /** @type {RrcpSettings} */
@@ -31,6 +32,7 @@ export const DEFAULT_SETTINGS = {
 	rootFolder: DEFAULT_ROOT,
 	peerHash: "",
 	syncSalt: "",
+	gatewayProvisioning: "",
 };
 
 /**
@@ -75,6 +77,16 @@ export function coercePeerHash(value) {
  */
 export function coerceSalt(value) {
 	return typeof value === "string" && SALT_RE.test(value) ? value : "";
+}
+
+/**
+ * Coerces a pasted provisioning bundle: any string is kept; parsing and
+ * validation happen when the wire boots.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function coerceProvisioning(value) {
+	return typeof value === "string" ? value : "";
 }
 
 /**

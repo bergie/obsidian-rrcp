@@ -10,10 +10,16 @@ import { useWasmStamper } from "@reticulum/wasm-stamper";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { FetchQueue } from "./fetchqueue.js";
 import { VaultFs } from "./fs.js";
-import { buildGatewayBundle } from "./provision.js";
+import {
+	buildGatewayBundle,
+	hexToBytes,
+	parseProvisioning,
+} from "./provision.js";
+import { ProvisionedCaps } from "./rrcp-wire.js";
 import {
 	coerceInterfaces,
 	coercePeerHash,
+	coerceProvisioning,
 	coerceSalt,
 	DEFAULT_GATEWAY_URL,
 	DEFAULT_SETTINGS,
@@ -99,6 +105,9 @@ export default class RrcpPlugin extends Plugin {
 		}
 		this.settings.peerHash = coercePeerHash(data?.peerHash);
 		this.settings.syncSalt = coerceSalt(data?.syncSalt);
+		this.settings.gatewayProvisioning = coerceProvisioning(
+			data?.gatewayProvisioning,
+		);
 		this.storage = new RnsStorageAdapter(this);
 		this.statusEl = this.addStatusBarItem();
 		this.setConnectionStatus("off");
@@ -373,6 +382,7 @@ export default class RrcpPlugin extends Plugin {
 		if (!this.workspace?.spool || !this.sync || !this.identity) return;
 		if (this.settings.peerHash.length === 0) return;
 		await this.ensureSyncSalt();
+		const provisioned = await this.buildProvisionedMounts();
 		this.wire = await SyncWire.create({
 			spool: this.workspace.spool,
 			rns,
@@ -380,10 +390,53 @@ export default class RrcpPlugin extends Plugin {
 			shares: this.sync.mounts
 				.filter((mount) => mount.route)
 				.map((mount) => ({ share: mount.share, engine: mount.engine })),
+			provisioned: provisioned.entries,
+			extraAnchor: provisioned.anchor,
 			peerHash: this.settings.peerHash,
 			saltHex: this.settings.syncSalt,
 		});
 		await this.wire.announce();
+	}
+
+	/**
+	 * Builds the provisioned mounts for gateway-owned delivery areas from
+	 * the pasted provisioning bundle. A salt mismatch means the gateway was
+	 * provisioned from another device's bundle, so its caps could never
+	 * verify here.
+	 * @returns {Promise<{entries: {share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[], anchor: {ownerHash: Uint8Array, publicKey: Uint8Array}|null}>}
+	 */
+	async buildProvisionedMounts() {
+		if (
+			!this.identity ||
+			!this.sync ||
+			this.settings.gatewayProvisioning.length === 0
+		) {
+			return { entries: [], anchor: null };
+		}
+		const bundle = parseProvisioning(this.settings.gatewayProvisioning);
+		if (bundle.salt !== this.settings.syncSalt) {
+			throw new Error(
+				"gateway provisioning salt mismatch — provision the gateway from this device's grants bundle",
+			);
+		}
+		const ownerHash = hexToBytes(bundle.owner);
+		const publicKey = hexToBytes(bundle.publicKey);
+		/** @type {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[]} */
+		const entries = [];
+		for (const mount of this.sync.mounts) {
+			if (mount.route) continue;
+			const tokens = bundle.shares[mount.share];
+			if (!tokens) continue;
+			const authority = await ProvisionedCaps.create(
+				ownerHash,
+				hexToBytes(bundle.salt),
+				publicKey,
+				this.identity.identityHash,
+				{ share: mount.share, caps: tokens },
+			);
+			entries.push({ share: mount.share, engine: mount.engine, authority });
+		}
+		return { entries, anchor: { ownerHash, publicKey } };
 	}
 
 	/**
@@ -471,6 +524,22 @@ export default class RrcpPlugin extends Plugin {
 		if (this.wire) {
 			this.wire.peerHash = this.settings.peerHash;
 		}
+	}
+
+	/**
+	 * Persists a pasted provisioning bundle and restarts the transport so
+	 * the wire boots with the provisioned mounts.
+	 * @param {string} text
+	 * @returns {Promise<void>}
+	 */
+	async applyGatewayProvisioning(text) {
+		this.settings.gatewayProvisioning = coerceProvisioning(text);
+		if (this.storage) {
+			await this.storage.update((doc) => {
+				doc.gatewayProvisioning = this.settings.gatewayProvisioning;
+			});
+		}
+		this.scheduleTransportRestart();
 	}
 
 	/**
@@ -623,6 +692,21 @@ class RrcpSettingTab extends PluginSettingTab {
 				button.setButtonText("Copy grants").onClick(async () => {
 					await this.plugin.copyGatewayGrants();
 				}),
+			);
+		new Setting(containerEl)
+			.setName("Gateway provisioning")
+			.setDesc(
+				"Paste the gateway operator's bundle — trust root and read grants for the delivery areas.",
+			)
+			.addTextArea((textarea) =>
+				textarea
+					.setPlaceholder(
+						"peer=…\nowner=…\npublic_key=…\nsalt=…\n[share:gateway-books]\nread=…",
+					)
+					.setValue(this.plugin.settings.gatewayProvisioning)
+					.onChange(async (value) => {
+						await this.plugin.applyGatewayProvisioning(value);
+					}),
 			);
 		containerEl.createEl("h3", { text: "Workspace" });
 		new Setting(containerEl)
