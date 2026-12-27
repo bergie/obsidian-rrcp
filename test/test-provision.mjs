@@ -102,4 +102,82 @@ assert.throws(
 	/unknown provisioning key/,
 );
 
+import { serializeProvisioning } from "../src/provision.js";
+// The reverse direction: the gateway provisions the device for its own
+// delivery areas. Both anchors verify under the one shared trust-domain
+// salt (rrcp §9.4) — device-minted and gateway-minted caps alike.
+import {
+	MissingCapError,
+	ProvisionedCaps,
+	ShareAuthority,
+} from "../src/rrcp-wire.js";
+
+const gatewayOwner = await Identity.generate();
+const gatewayHex = Array.from(gatewayOwner.identityHash, (b) =>
+	b.toString(16).padStart(2, "0"),
+).join("");
+const gatewayKeyHex = Array.from(gatewayOwner.publicKey, (b) =>
+	b.toString(16).padStart(2, "0"),
+).join("");
+
+// The gateway mints a read grant on gateway-books for this device, under
+// the shared salt the device distributed in its own bundle.
+const gatewayAuthority = new ShareAuthority(
+	"gateway-books",
+	gatewayOwner,
+	new Uint8Array(32).fill(0xab),
+);
+const readToken = await gatewayAuthority.mint(
+	RELATION_READ,
+	owner.identityHash,
+);
+const gatewayBundleText = serializeProvisioning({
+	peer: gatewayHex,
+	owner: gatewayHex,
+	salt,
+	publicKey: gatewayKeyHex,
+	shares: { "gateway-books": { read: readToken } },
+});
+const gatewayBundle = parseProvisioning(gatewayBundleText);
+assert.equal(gatewayBundle.salt, salt, "trust domain shares one salt");
+
+// The device builds its provisioned authority; the read token replays and
+// no write token exists.
+const provisioned = await ProvisionedCaps.create(
+	gatewayOwner.identityHash,
+	new Uint8Array(32).fill(0xab),
+	gatewayOwner.publicKey,
+	owner.identityHash,
+	{ share: "gateway-books", caps: gatewayBundle.shares["gateway-books"] },
+);
+assert.equal(await provisioned.mint(RELATION_READ), readToken);
+await assert.rejects(
+	() => provisioned.mint(RELATION_WRITE),
+	(error) => error instanceof MissingCapError,
+);
+
+// One policy anchored on both owners verifies both directions' caps.
+const jointPolicy = new SharePolicy(
+	[owner.identityHash, gatewayOwner.identityHash],
+	new Uint8Array(32).fill(0xab),
+	[owner.publicKey, gatewayOwner.publicKey],
+);
+await jointPolicy.authorizeObject(
+	shareObject("gateway-books"),
+	RELATION_READ,
+	readToken,
+	owner.identityHash,
+);
+const deviceToken = await new ShareAuthority(
+	"fetch-out",
+	owner,
+	new Uint8Array(32).fill(0xab),
+).mint(RELATION_WRITE, gatewayOwner.identityHash);
+await jointPolicy.authorizeObject(
+	shareObject("fetch-out"),
+	RELATION_WRITE,
+	deviceToken,
+	gatewayOwner.identityHash,
+);
+
 console.log("test-provision: ok");

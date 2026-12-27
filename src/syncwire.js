@@ -57,6 +57,8 @@ function hexToBytes(hex) {
  * @property {unknown} rns the booted Reticulum engine
  * @property {import('@reticulum/core').Identity} identity this node's identity
  * @property {WireShare[]} shares this node's owned shares (fetch routes)
+ * @property {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[]} [provisioned] remote-owned shares joined with provisioned tokens
+ * @property {{ownerHash: Uint8Array, publicKey: Uint8Array}|null} [extraAnchor] the gateway owner anchor when provisioned
  * @property {string} peerHash 32-hex transport destination hash of the peer
  * @property {string} saltHex 64-hex namespace salt for cap minting
  * @property {boolean} [stamps] announce stamps (default true)
@@ -75,27 +77,36 @@ export class SyncWire {
 			rns,
 			identity,
 			shares,
+			provisioned = [],
 			peerHash,
 			saltHex,
+			extraAnchor = null,
 			stamps = true,
 		} = options;
 		const salt = hexToBytes(saltHex);
-		/** @type {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: import('./rrcp-wire.js').ShareAuthorityInstance}[]} */
-		const owned = [];
+		/** @type {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[]} */
+		const mounted = [];
 		/** @type {Record<string, {engine: unknown, authority: unknown}>} */
 		const mounts = {};
 		for (const { share, engine } of shares) {
 			const authority = new ShareAuthority(share, identity, salt);
 			mounts[share] = new ShareMount(engine, authority);
-			owned.push({ share, engine, authority });
+			mounted.push({ share, engine, authority });
 		}
-		// Inbound jobs on owned shares verify against our own ownership:
-		// we are the anchor, our public key is the trust root.
-		const policy = new SharePolicy(
-			identity.identityHash,
-			salt,
-			identity.publicKey,
-		);
+		for (const entry of provisioned) {
+			mounts[entry.share] = new ShareMount(entry.engine, entry.authority);
+			mounted.push(entry);
+		}
+		// Inbound jobs verify against the trust anchors: this device first,
+		// and the gateway owner when provisioned (rrcp §9.4 provisioning
+		// pair — one namespace salt across the trust domain).
+		const anchors = [identity.identityHash];
+		const keys = [identity.publicKey];
+		if (extraAnchor) {
+			anchors.push(extraAnchor.ownerHash);
+			keys.push(extraAnchor.publicKey);
+		}
+		const policy = new SharePolicy(anchors, salt, keys);
 		const handlers = buildHandlers(mounts, spool, identity.identityHash, {
 			policy,
 			identity,
@@ -108,7 +119,7 @@ export class SyncWire {
 			rns,
 			stamps,
 		});
-		const wire = new SyncWire(spool, identity, transport, owned, peerHash);
+		const wire = new SyncWire(spool, identity, transport, mounted, peerHash);
 		return wire;
 	}
 
@@ -116,14 +127,14 @@ export class SyncWire {
 	 * @param {import('@reticulum/rrcp').Spool} spool
 	 * @param {import('@reticulum/core').Identity} identity
 	 * @param {import('./rrcp-wire.js').TransportInstance} transport
-	 * @param {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: import('./rrcp-wire.js').ShareAuthorityInstance}[]} owned
+	 * @param {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[]} mounted
 	 * @param {string} peerHash
 	 */
-	constructor(spool, identity, transport, owned, peerHash) {
+	constructor(spool, identity, transport, mounted, peerHash) {
 		this.spool = spool;
 		this.identity = identity;
 		this.transport = transport;
-		this.owned = owned;
+		this.mounted = mounted;
 		this.peerHash = peerHash;
 	}
 
@@ -156,28 +167,29 @@ export class SyncWire {
 	}
 
 	/**
-	 * One sync pass over the owned shares: scan, push changed entries as a
-	 * delta job, and enqueue a replay-safe manifest (rrcpd loop body).
+	 * One sync pass over every mounted share: scan, push changed entries as
+	 * a delta job, and enqueue a replay-safe manifest (rrcpd loop body).
+	 * Read-only mounts (no write token) skip their pushes on MissingCapError.
 	 * @returns {Promise<void>}
 	 */
 	async syncCycle() {
 		if (!this.peerHash) return;
-		for (const mount of this.owned) {
-			const result = await mount.engine.scan();
-			if (result.changed.length > 0) {
-				const payload = await mount.engine.buildPushDelta(result.changed);
-				if (payload.length > 0) {
-					await enqueueDelta(
-						this.spool,
-						mount.authority,
-						this.identity.identityHash,
-						this.peerHash,
-						mount.share,
-						payload,
-					);
-				}
-			}
+		for (const mount of this.mounted) {
 			try {
+				const result = await mount.engine.scan();
+				if (result.changed.length > 0) {
+					const payload = await mount.engine.buildPushDelta(result.changed);
+					if (payload.length > 0) {
+						await enqueueDelta(
+							this.spool,
+							mount.authority,
+							this.identity.identityHash,
+							this.peerHash,
+							mount.share,
+							payload,
+						);
+					}
+				}
 				await this.spool.enqueue(
 					await manifestEnvelope(
 						mount.engine,

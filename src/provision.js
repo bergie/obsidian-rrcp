@@ -29,11 +29,12 @@ const HEX128_RE = /^[0-9a-f]{128}$/;
  */
 
 /**
- * Converts hex to bytes.
+ * Converts hex to bytes. Exported for provisioning consumers that feed
+ * parsed bundle fields into @reticulum/rrcp constructors.
  * @param {string} hex
  * @returns {Uint8Array}
  */
-function hexToBytes(hex) {
+export function hexToBytes(hex) {
 	const bytes = new Uint8Array(hex.length / 2);
 	for (let i = 0; i < bytes.length; i++) {
 		bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
