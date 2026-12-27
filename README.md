@@ -2,7 +2,7 @@
 
 This document describes the Reticulum RRCP plugin for Obsidian. Read it to install, configure, and develop the plugin.
 
-The plugin connects Obsidian to the [Reticulum](https://reticulum.network) network. RRCP ([Reticulum-to-Reticulum Copy](https://github.com/bergie/rrcp)) is a protocol for spool-based transfer and folder sync on Reticulum. The plugin runs an RRCP client inside Obsidian. A gateway on the network side runs the same protocol, for example the volvelle-gateway project.
+The plugin connects Obsidian to the [Reticulum](https://reticulum.network) network. RRCP ([Reticulum-to-Reticulum Copy](https://github.com/bergie/rrcp)) is a protocol for spool-based transfer and folder sync on Reticulum. The plugin runs an RRCP client inside Obsidian. A gateway on the network side runs the same protocol, for example [volvelle-gateway](https://github.com/bergie/volvelle-gateway).
 
 Terms in this document:
 
