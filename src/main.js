@@ -8,20 +8,16 @@ import { Identity, Reticulum, toHex } from "@reticulum/core";
 import { WebSocketClientInterface } from "@reticulum/core/src/interfaces/websocket.js";
 import { Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { VaultFs } from "./fs.js";
+import {
+	coerceInterfaces,
+	DEFAULT_GATEWAY_URL,
+	DEFAULT_SETTINGS,
+} from "./settings.js";
 import { RnsStorageAdapter } from "./storage.js";
 import { DEFAULT_ROOT, RrcpWorkspace } from "./workspace.js";
 
-/**
- * @typedef {object} RrcpSettings
- * @property {string} serverUrl - Reticulum WebSocket server URL.
- * @property {string} rootFolder - Vault folder that holds the RRCP workspace.
- */
-
-/** @type {RrcpSettings} */
-const DEFAULT_SETTINGS = {
-	serverUrl: "wss://cloud.lille-oe.de",
-	rootFolder: DEFAULT_ROOT,
-};
+/** @typedef {import('./settings.js').InterfaceSettings} InterfaceSettings */
+/** @typedef {import('./settings.js').RrcpSettings} RrcpSettings */
 
 /** @typedef {"off"|"connecting"|"online"|"offline"} ConnectionState */
 
@@ -55,16 +51,22 @@ export default class RrcpPlugin extends Plugin {
 	/** @type {Reticulum|null} */
 	rns = null;
 
-	/** @type {WebSocketClientInterface|null} */
-	iface = null;
+	/** @type {WebSocketClientInterface[]} */
+	ifaces = [];
+
+	/** @type {Set<WebSocketClientInterface>} */
+	onlineIfaces = new Set();
+
+	/** @type {number|null} */
+	restartTimer = null;
 
 	/** @type {HTMLElement|null} */
 	statusEl = null;
 
 	async onload() {
 		const data = await this.loadData();
-		if (typeof data?.serverUrl === "string") {
-			this.settings.serverUrl = data.serverUrl;
+		if (Array.isArray(data?.interfaces)) {
+			this.settings.interfaces = coerceInterfaces(data.interfaces);
 		}
 		if (typeof data?.rootFolder === "string" && data.rootFolder.length > 0) {
 			this.settings.rootFolder = data.rootFolder;
@@ -75,18 +77,21 @@ export default class RrcpPlugin extends Plugin {
 		await this.ensureIdentity();
 		await this.setupWorkspace();
 		this.addSettingTab(new RrcpSettingTab(this.app, this));
-		if (this.settings.serverUrl) {
+		if (this.settings.interfaces.length > 0) {
 			await this.connectTransport();
 		}
 	}
 
 	onunload() {
 		// Obsidian does not await unload. disconnectTransport stops the
-		// reconnect loop and closes the socket before the engine is dropped.
+		// reconnect loops and closes the sockets before the engine is dropped.
+		if (this.restartTimer !== null) {
+			window.clearTimeout(this.restartTimer);
+			this.restartTimer = null;
+		}
 		void this.disconnectTransport();
 	}
 
-	// TODO Phase 2: vault FS adapter for @reticulum/rrcp, spool/ init, queue listener (proposal §3.2)
 	/**
 	 * Builds the rooted vault filesystem adapter and creates the RRCP
 	 * workspace tree inside the vault (proposal §3.2).
@@ -110,8 +115,8 @@ export default class RrcpPlugin extends Plugin {
 	// TODO Phase 3: external link interception, var/cache/url.tsv lookup, fetch job spooling (proposal §3.4)
 	// TODO Phase 4: file-sync folder shares via the file-sync profile (proposal §3.3)
 	// TODO Later: Obsidian desktop runs in Electron with Node available —
-	// evaluate the TCP and other transports from @reticulum/node as alternatives
-	// to the WebSocket interface.
+	// evaluate the TCP and other transports from @reticulum/node as additional
+	// interface types next to WebSocket.
 
 	/**
 	 * Provisions the leaf-node identity: loads it from the plugin document on
@@ -135,51 +140,60 @@ export default class RrcpPlugin extends Plugin {
 	}
 
 	/**
-	 * Starts the Reticulum engine and the WebSocket transport. The engine owns
-	 * the leaf-node identity and the client interface (proposal §3.1).
+	 * Starts the Reticulum engine and dials every configured interface. The
+	 * engine routes packets over all of them (proposal §3.1). A failed dial
+	 * leaves its interface to the auto-reconnect loop.
 	 * @returns {Promise<void>}
 	 */
 	async connectTransport() {
-		if (this.rns || !this.settings.serverUrl || !this.storage) return;
+		if (this.rns || !this.storage) return;
+		const entries = this.settings.interfaces.filter(
+			(entry) => entry.type === "websocket" && entry.url.length > 0,
+		);
+		if (entries.length === 0) return;
 		this.setConnectionStatus("connecting");
 		try {
 			await this.ensureIdentity();
 			if (!this.identity) throw new Error("no identity available");
 			const rns = new Reticulum({ storageAdapter: this.storage });
 			this.rns = rns;
-			const iface = new WebSocketClientInterface({
-				url: this.settings.serverUrl,
-			});
-			this.wireInterfaceEvents(iface);
-			await iface.connect();
+			/** @type {WebSocketClientInterface[]} */
+			const created = [];
+			for (const entry of entries) {
+				const iface = new WebSocketClientInterface({ url: entry.url });
+				this.wireInterfaceEvents(iface);
+				created.push(iface);
+			}
+			this.ifaces = created;
+			// Register before dialing, so packets that arrive during the dial
+			// window are not dropped.
+			for (const iface of created) {
+				rns.addInterface(iface, true);
+			}
+			await Promise.allSettled(created.map((iface) => iface.connect()));
 			if (this.rns !== rns) {
 				// The transport was restarted or unloaded mid-connect.
-				await iface.disconnect();
+				await this.teardownIfaces(created);
 				return;
 			}
-			this.iface = iface;
-			rns.addInterface(iface, true);
+			if (this.onlineIfaces.size === 0) {
+				throw new Error("no interface connected");
+			}
 		} catch (error) {
-			new Notice("RRCP: could not reach the Reticulum server");
+			new Notice("RRCP: could not reach any Reticulum server");
 			console.error("[obsidian-rrcp] transport connect failed", error);
 			await this.disconnectTransport();
 		}
 	}
 
 	/**
-	 * Stops the transport and the engine, in that order.
+	 * Stops all interfaces and the engine, in that order.
 	 * @returns {Promise<void>}
 	 */
 	async disconnectTransport() {
-		if (this.iface) {
-			const iface = this.iface;
-			this.iface = null;
-			try {
-				await iface.disconnect();
-			} catch (error) {
-				console.warn("[obsidian-rrcp] interface disconnect failed", error);
-			}
-		}
+		await this.teardownIfaces(this.ifaces);
+		this.ifaces = [];
+		this.onlineIfaces.clear();
 		if (this.rns) {
 			const rns = this.rns;
 			this.rns = null;
@@ -189,7 +203,24 @@ export default class RrcpPlugin extends Plugin {
 				console.warn("[obsidian-rrcp] engine stop failed", error);
 			}
 		}
-		this.setConnectionStatus(this.settings.serverUrl ? "offline" : "off");
+		this.setConnectionStatus(
+			this.settings.interfaces.length > 0 ? "offline" : "off",
+		);
+	}
+
+	/**
+	 * Disconnects a list of interfaces, keeping failures non-fatal.
+	 * @param {WebSocketClientInterface[]} list
+	 * @returns {Promise<void>}
+	 */
+	async teardownIfaces(list) {
+		for (const iface of list) {
+			try {
+				await iface.disconnect();
+			} catch (error) {
+				console.warn("[obsidian-rrcp] interface disconnect failed", error);
+			}
+		}
 	}
 
 	/**
@@ -208,37 +239,77 @@ export default class RrcpPlugin extends Plugin {
 	}
 
 	/**
-	 * Persists a new server URL and re-establishes the transport.
-	 * @param {string} url
+	 * Persists a new interface list and re-establishes the transport.
+	 * @param {InterfaceSettings[]} interfaces
 	 * @returns {Promise<void>}
 	 */
-	async applyServerUrl(url) {
-		this.settings.serverUrl = url;
+	async applyInterfaces(interfaces) {
+		this.settings.interfaces = interfaces;
 		if (this.storage) {
 			await this.storage.update((doc) => {
-				doc.serverUrl = url;
+				doc.interfaces = interfaces;
 			});
 		}
 		await this.disconnectTransport();
-		if (url) {
-			await this.connectTransport();
-		}
+		await this.connectTransport();
 	}
 
 	/**
-	 * Maps interface lifecycle events to status bar states.
+	 * Persists one interface URL edit. The transport restart is debounced,
+	 * so typing does not dial half-written URLs.
+	 * @param {number} index
+	 * @param {string} url
+	 * @returns {Promise<void>}
+	 */
+	async updateInterfaceUrl(index, url) {
+		const next = this.settings.interfaces.map((entry, i) =>
+			i === index ? { type: entry.type, url } : entry,
+		);
+		this.settings.interfaces = next;
+		if (this.storage) {
+			await this.storage.update((doc) => {
+				doc.interfaces = next;
+			});
+		}
+		this.scheduleTransportRestart();
+	}
+
+	/**
+	 * Restarts the transport once URL edits settle.
+	 * @returns {void}
+	 */
+	scheduleTransportRestart() {
+		if (this.restartTimer !== null) window.clearTimeout(this.restartTimer);
+		this.restartTimer = window.setTimeout(() => {
+			this.restartTimer = null;
+			void this.applyInterfaces(
+				this.settings.interfaces.map((entry) => ({ ...entry })),
+			);
+		}, 2000);
+	}
+
+	/**
+	 * Maps interface lifecycle events to the aggregate status bar state: the
+	 * transport is online while any interface is connected.
 	 * @param {WebSocketClientInterface} iface
 	 * @returns {void}
 	 */
 	wireInterfaceEvents(iface) {
 		iface.addEventListener("connected", () => {
+			this.onlineIfaces.add(iface);
 			this.setConnectionStatus("online");
 		});
 		iface.addEventListener("disconnected", () => {
-			this.setConnectionStatus("connecting");
+			this.onlineIfaces.delete(iface);
+			this.setConnectionStatus(
+				this.onlineIfaces.size > 0 ? "online" : "connecting",
+			);
 		});
 		iface.addEventListener("closed", () => {
-			this.setConnectionStatus("offline");
+			this.onlineIfaces.delete(iface);
+			this.setConnectionStatus(
+				this.onlineIfaces.size > 0 ? "online" : "offline",
+			);
 		});
 	}
 
@@ -262,17 +333,7 @@ class RrcpSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 		containerEl.createEl("h2", { text: "Reticulum RRCP settings" });
-		new Setting(containerEl)
-			.setName("Reticulum WebSocket server URL")
-			.setDesc("WebSocket interface of the RRCP gateway to connect to.")
-			.addText((text) =>
-				text
-					.setPlaceholder(DEFAULT_SETTINGS.serverUrl)
-					.setValue(this.plugin.settings.serverUrl)
-					.onChange(async (value) => {
-						await this.plugin.applyServerUrl(value);
-					}),
-			);
+		this.displayInterfacesSection(containerEl);
 		this.displayIdentitySection(containerEl);
 		containerEl.createEl("h3", { text: "Workspace" });
 		new Setting(containerEl)
@@ -285,6 +346,50 @@ class RrcpSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						await this.plugin.applyRootFolder(value);
 					}),
+			);
+	}
+
+	/**
+	 * The interface list. A node dials every interface; the engine routes
+	 * packets over all of them (proposal §3.1).
+	 * @param {HTMLElement} containerEl
+	 * @returns {void}
+	 */
+	displayInterfacesSection(containerEl) {
+		containerEl.createEl("h3", { text: "Interfaces" });
+		this.plugin.settings.interfaces.forEach((entry, index) => {
+			const setting = new Setting(containerEl).setName(
+				`Interface ${index + 1}`,
+			);
+			setting.descEl.setText(`${entry.type} interface`);
+			setting.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_GATEWAY_URL)
+					.setValue(entry.url)
+					.onChange(async (value) => {
+						await this.plugin.updateInterfaceUrl(index, value);
+					}),
+			);
+			setting.addButton((button) =>
+				button.setButtonText("Remove").onClick(async () => {
+					await this.plugin.applyInterfaces(
+						this.plugin.settings.interfaces.filter((_, i) => i !== index),
+					);
+					this.display();
+				}),
+			);
+		});
+		new Setting(containerEl)
+			.setName("Add interface")
+			.setDesc("Dial another Reticulum WebSocket server.")
+			.addButton((button) =>
+				button.setButtonText("Add WebSocket").onClick(async () => {
+					await this.plugin.applyInterfaces([
+						...this.plugin.settings.interfaces,
+						{ type: "websocket", url: "" },
+					]);
+					this.display();
+				}),
 			);
 	}
 
