@@ -88,7 +88,7 @@ const typedAuth = /** @type {{
 	shareObject: (share: string) => string,
 }} */ (/** @type {any} */ (authSource));
 const typedHandlers =
-	/** @type {{ buildHandlers: (mounts: Record<string, { engine: unknown, authority: unknown }>, spool: unknown, identityHash: Uint8Array, options?: { policy?: unknown, identity?: RnsIdentity | null, ttl?: number, now?: number | (() => number) }) => Record<string, unknown>, ShareMount: { new (engine: unknown, authority: unknown): { engine: unknown, authority: unknown, share: string } } }} */ (
+	/** @type {{ buildHandlers: (mounts: Record<string, { engine: unknown, authority: unknown }>, spool: unknown, identityHash: Uint8Array, options?: { policy?: unknown, identity?: RnsIdentity | null, contentStore?: { applyBatch(payload: Uint8Array): Promise<Record<string, number>> } | null, ttl?: number, now?: number | (() => number) }) => Record<string, unknown>, ShareMount: { new (engine: unknown, authority: unknown): { engine: unknown, authority: unknown, share: string } } }} */ (
 		/** @type {any} */ (handlersSource)
 	);
 

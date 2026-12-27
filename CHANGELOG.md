@@ -19,3 +19,4 @@
 - WASM stamp engine (`@reticulum/wasm-stamper`): RNS 1.6.2 announce and request stamps stay enabled with sub-second mining and ~8 ms main-thread blocks, instead of tens of seconds of tab freeze on the WebCrypto default engine.
 - Provisioning bundle: the settings tab copies a grants bundle — device owner hash, public key, namespace salt, and minted read and write grants on the fetch shares — for the gateway operator to provision rrcpd with.
 - Gateway provisioning paste-in: the operator's bundle anchors the gateway owner under the shared trust-domain salt, mounts the provisioned delivery areas (`gateway-books`, `gateway-doc`, `gateway-img`, `gateway-opds`) on the wire, and verifies inbound caps from both owners.
+- Content-sync receiving: inbound batches apply into the local content store (`content/web/`), and pooled articles materialize once each as notes in `read-later/new/` with frontmatter carrying the source URL from the cache and the pool revision.

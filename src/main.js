@@ -15,6 +15,8 @@ import {
 	hexToBytes,
 	parseProvisioning,
 } from "./provision.js";
+import { ReadLater } from "./readlater.js";
+import { ContentStore } from "./rrcp-sync.js";
 import { ProvisionedCaps } from "./rrcp-wire.js";
 import {
 	coerceInterfaces,
@@ -28,7 +30,7 @@ import {
 import { SyncMounts } from "./shares.js";
 import { RnsStorageAdapter } from "./storage.js";
 import { SyncWire } from "./syncwire.js";
-import { DEFAULT_ROOT, RrcpWorkspace } from "./workspace.js";
+import { DEFAULT_ROOT, RrcpWorkspace, WORKSPACE_PATHS } from "./workspace.js";
 
 /** @typedef {import('./settings.js').InterfaceSettings} InterfaceSettings */
 /** @typedef {import('./settings.js').RrcpSettings} RrcpSettings */
@@ -68,6 +70,9 @@ export default class RrcpPlugin extends Plugin {
 
 	/** @type {SyncMounts|null} */
 	sync = null;
+
+	/** @type {ReadLater|null} */
+	readLater = null;
 
 	/** @type {Identity|null} */
 	identity = null;
@@ -126,7 +131,10 @@ export default class RrcpPlugin extends Plugin {
 			window.setInterval(() => void this.announceWire(), 30000),
 		);
 		this.registerInterval(
-			window.setInterval(() => void this.scanShares("areas"), 60000),
+			window.setInterval(() => {
+				void this.scanShares("areas");
+				void this.materializeReadLater();
+			}, 60000),
 		);
 		this.registerDomEvent(
 			document,
@@ -162,9 +170,10 @@ export default class RrcpPlugin extends Plugin {
 			this.workspace = new RrcpWorkspace(this.fs, this.settings.rootFolder);
 			await this.workspace.init();
 			this.queue = new FetchQueue(this.fs);
-			// Sync mounts need the identity: the version-vector node name is the
-			// identity hash, so it stays stable for the life of the identity.
 			if (this.identity) {
+				this.readLater = new ReadLater(this.fs, this.queue.cache);
+				// Sync mounts need the identity: the version-vector node name is the
+				// identity hash, so it stays stable for the life of the identity.
 				this.sync = new SyncMounts(this.fs, toHex(this.identity.identityHash));
 				await this.sync.load();
 				await this.sync.scanRoutes();
@@ -173,6 +182,7 @@ export default class RrcpPlugin extends Plugin {
 			this.fs = null;
 			this.workspace = null;
 			this.queue = null;
+			this.readLater = null;
 			this.sync = null;
 			new Notice("RRCP: could not create the workspace folder");
 			console.error("[obsidian-rrcp] workspace init failed", error);
@@ -273,6 +283,23 @@ export default class RrcpPlugin extends Plugin {
 			else await this.sync.scanAll();
 		} catch (error) {
 			console.warn("[obsidian-rrcp] share scan failed", error);
+		}
+	}
+
+	/**
+	 * Materializes delivered content-sync articles into read-later notes.
+	 * Errors stay non-fatal.
+	 * @returns {Promise<void>}
+	 */
+	async materializeReadLater() {
+		if (!this.readLater) return;
+		try {
+			const { materialized } = await this.readLater.materializeAll();
+			for (const name of materialized) {
+				console.info("[obsidian-rrcp] saved for later:", name);
+			}
+		} catch (error) {
+			console.warn("[obsidian-rrcp] read-later materialize failed", error);
 		}
 	}
 
@@ -392,6 +419,7 @@ export default class RrcpPlugin extends Plugin {
 				.map((mount) => ({ share: mount.share, engine: mount.engine })),
 			provisioned: provisioned.entries,
 			extraAnchor: provisioned.anchor,
+			contentStore: new ContentStore(WORKSPACE_PATHS.content, { fs: this.fs }),
 			peerHash: this.settings.peerHash,
 			saltHex: this.settings.syncSalt,
 		});

@@ -17,6 +17,8 @@
  */
 
 // @ts-expect-error — no declarations shipped for the package sources.
+import * as contentSource from "../node_modules/@reticulum/rrcp/src/content.js";
+// @ts-expect-error — no declarations shipped for the package sources.
 import * as engineSource from "../node_modules/@reticulum/rrcp/src/sync/engine.js";
 // @ts-expect-error — no declarations shipped for the package sources.
 import * as indexSource from "../node_modules/@reticulum/rrcp/src/sync/index.js";
@@ -102,3 +104,29 @@ export const parseManifest = typedEngine.parseManifest;
 export const SyncIndex = typedIndex.SyncIndex;
 export const Verdict = typedIndex.Verdict;
 export const ShareIndexError = typedIndex.ShareIndexError;
+
+/**
+ * One content-sync block (content.js BatchBlock).
+ *
+ * @typedef {Object} ContentBlock
+ * @property {string} kind slot | event | item | article
+ * @property {Record<string, string>} fields header fields (url_hash, rev, …)
+ * @property {Uint8Array} payload record bytes
+ */
+
+/**
+ * Client-side content store for content-sync batches (§4.1).
+ *
+ * @typedef {Object} ContentStoreInstance
+ * @property {(payload: Uint8Array) => Promise<{slots: number, events: number, items: number, articles: number, stale: number, invalid: number, refs: number}>} applyBatch
+ */
+
+const typedContent = /** @type {{
+	ContentStore: { new (root: string, options?: { fs?: unknown, now?: number | (() => number) }): ContentStoreInstance },
+	parseBatch: (payload: Uint8Array) => { blocks: ContentBlock[], refs: Array<[string, string]> },
+}} */ (/** @type {any} */ (contentSource));
+
+/** The content-sync client store. */
+export const ContentStore = typedContent.ContentStore;
+/** Parses a batch stream into blocks and the refs manifest. */
+export const parseContentBatch = typedContent.parseBatch;

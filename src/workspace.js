@@ -22,6 +22,7 @@ export const WORKSPACE_PATHS = {
 	img: "img",
 	opds: "opds",
 	state: "state",
+	content: "content",
 };
 
 export class RrcpWorkspace {

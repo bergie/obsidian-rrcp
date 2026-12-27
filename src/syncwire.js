@@ -59,6 +59,7 @@ function hexToBytes(hex) {
  * @property {WireShare[]} shares this node's owned shares (fetch routes)
  * @property {{share: string, engine: import('./rrcp-sync.js').SyncEngineInstance, authority: {mint(relation: string, granteeHash?: Uint8Array): Promise<string>}}[]} [provisioned] remote-owned shares joined with provisioned tokens
  * @property {{ownerHash: Uint8Array, publicKey: Uint8Array}|null} [extraAnchor] the gateway owner anchor when provisioned
+ * @property {import('./rrcp-sync.js').ContentStoreInstance|null} [contentStore] the content-sync receiver (§4.1)
  * @property {string} peerHash 32-hex transport destination hash of the peer
  * @property {string} saltHex 64-hex namespace salt for cap minting
  * @property {boolean} [stamps] announce stamps (default true)
@@ -81,6 +82,7 @@ export class SyncWire {
 			peerHash,
 			saltHex,
 			extraAnchor = null,
+			contentStore = null,
 			stamps = true,
 		} = options;
 		const salt = hexToBytes(saltHex);
@@ -110,6 +112,7 @@ export class SyncWire {
 		const handlers = buildHandlers(mounts, spool, identity.identityHash, {
 			policy,
 			identity,
+			contentStore,
 		});
 		const dispatcher = new Dispatcher(spool, policy, handlers);
 		const transport = await Transport.create({
