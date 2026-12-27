@@ -11,6 +11,7 @@
 import { UrlCache } from "./cache.js";
 import { isEnoent } from "./fs.js";
 import { MSG_MAX_PENDING, parseMsgFile, serializeMsgFile } from "./msgfile.js";
+import { canonicalUrlHash } from "./urlcanon.js";
 import { WORKSPACE_PATHS } from "./workspace.js";
 
 const SEQ_RE = /^\d{8}$/;
@@ -70,6 +71,48 @@ export class FetchQueue {
 		await this.fs.writeFile(tmp, ENCODER.encode(serialized.value));
 		await this.fs.rename(tmp, `${this.outDir}/${name}`);
 		return { seq, id, url, kind };
+	}
+
+	/**
+	 * Canonical hashes of the URLs already pending in the out route. Job
+	 * files store the raw tapped URL; both sides hash the canonicalized form,
+	 * so variants with tracking parameters still dedup.
+	 * @returns {Promise<Set<string>>}
+	 */
+	async pendingHashes() {
+		const names = (await this.fs.readdir(this.outDir)).filter((name) =>
+			name.endsWith(".msg"),
+		);
+		/** @type {Set<string>} */
+		const hashes = new Set();
+		for (const name of names) {
+			try {
+				const bytes = await this.fs.readFile(`${this.outDir}/${name}`);
+				const parsed = parseMsgFile(bytes, name);
+				if (!parsed.ok) continue;
+				const url = this.scalar(parsed.value.body.url);
+				if (!url) continue;
+				hashes.add(canonicalUrlHash(url).urlHash);
+			} catch {
+				// An unreadable pending job must not break the scan.
+			}
+		}
+		return hashes;
+	}
+
+	/**
+	 * Queues a fetch job when the URL is neither cached nor already pending.
+	 * The decision is the click-time contract of proposal §3.4: cache hits
+	 * open normally, pending URLs do not duplicate, misses enqueue.
+	 * @param {string} url raw tapped URL
+	 * @returns {Promise<"cached"|"pending"|"queued">}
+	 */
+	async queueOnMiss(url) {
+		const { urlHash } = canonicalUrlHash(url);
+		if ((await this.cache.lookup(urlHash)) !== null) return "cached";
+		if ((await this.pendingHashes()).has(urlHash)) return "pending";
+		await this.enqueueFetch(url);
+		return "queued";
 	}
 
 	/**

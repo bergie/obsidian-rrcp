@@ -141,4 +141,53 @@ await fs.unlink("spool/in/fetch/00000003.msg");
 const drained4 = await queue.drainCompletions();
 assert.deepEqual(drained4, { processed: [], skipped: 0 });
 
+// Pending-job dedup keys on the canonical hash.
+const pending = await queue.pendingHashes();
+assert.equal(pending.size, 32, "all pending jobs hash");
+assert.ok(
+	pending.has("0dbc332b004e7abd"),
+	"the queued bergie blog URL resolves to its canonical hash",
+);
+
+// Fresh queue: dedup against pending and cached URLs.
+const adapter2 = new MockAdapter();
+const fs2 = new VaultFs(adapter2, "RRCP");
+await new RrcpWorkspace(fs2).init();
+let idCounter2 = 0;
+const fresh = new FetchQueue(fs2, {
+	randomId: () => (++idCounter2).toString(16).padStart(16, "0"),
+});
+
+// Miss: the first click enqueues one job.
+const tapped = "https://example.com/article?utm_source=feed";
+assert.equal(await fresh.queueOnMiss(tapped), "queued");
+assert.equal(
+	(await fs2.readdir("spool/out/fetch")).filter((n) => n.endsWith(".msg"))
+		.length,
+	1,
+);
+
+// The same URL with different tracking parameters is still pending.
+assert.equal(
+	await fresh.queueOnMiss("https://example.com/article?fbclid=z"),
+	"pending",
+);
+assert.equal(await fresh.queueOnMiss(tapped), "pending");
+assert.equal(
+	(await fs2.readdir("spool/out/fetch")).filter((n) => n.endsWith(".msg"))
+		.length,
+	1,
+	"no duplicate job",
+);
+
+// A cache hit never queues.
+await fresh.cache.upsert(
+	"0dbc332b004e7abd",
+	"https://bergie.iki.fi/blog/noflo-20-prep/",
+);
+assert.equal(
+	await fresh.queueOnMiss("https://bergie.iki.fi/blog/noflo-20-prep/"),
+	"cached",
+);
+
 console.log("test-fetchqueue: ok");
