@@ -30,6 +30,13 @@ const STATUS_LABELS = {
 	offline: "RRCP: offline",
 };
 
+/**
+ * External schemes the spool can serve (proposal §3.4). Anything else —
+ * obsidian, mailto, tel, file — opens normally and is never queued.
+ * @type {string[]}
+ */
+const EXTERNAL_SCHEMES = ["http", "https", "gemini", "bon"];
+
 export default class RrcpPlugin extends Plugin {
 	/** @type {RrcpSettings} */
 	settings = { ...DEFAULT_SETTINGS };
@@ -84,6 +91,12 @@ export default class RrcpPlugin extends Plugin {
 		this.registerInterval(
 			window.setInterval(() => void this.drainCompletions(), 5000),
 		);
+		this.registerDomEvent(
+			document,
+			"click",
+			(event) => this.onLinkClick(event),
+			{ capture: true },
+		);
 		this.addSettingTab(new RrcpSettingTab(this.app, this));
 		if (this.settings.interfaces.length > 0) {
 			await this.connectTransport();
@@ -121,15 +134,63 @@ export default class RrcpPlugin extends Plugin {
 		}
 	}
 
-	// TODO Phase 3: external link interception, cache lookup at click time, fetch job spooling, completion notifications (proposal §3.4)
+	// TODO Phase 4: file-sync folder shares via the file-sync profile (proposal §3.3)
+	// TODO Phase 4: receive content-sync deliveries into read-later/new (proposal §3.3, §3.4)
 	// TODO Phase 4: file-sync folder shares via the file-sync profile (proposal §3.3)
 	// TODO Later: Obsidian desktop runs in Electron with Node available —
 	// evaluate the TCP and other transports from @reticulum/node as additional
 	// interface types next to WebSocket.
 
 	/**
+	 * Click-time pipeline (proposal §3.4): resolve the clicked anchor, and for
+	 * spoolable external URLs queue a fetch job on a cache miss. The link
+	 * itself opens normally in every case — queueing is additive.
+	 * @param {MouseEvent} event
+	 * @returns {void}
+	 */
+	onLinkClick(event) {
+		if (event.defaultPrevented || event.button !== 0) return;
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+		const anchor = target.closest("a");
+		if (!(anchor instanceof HTMLAnchorElement)) return;
+		const href = anchor.href;
+		if (!href) return;
+		let parsed;
+		try {
+			parsed = new URL(href);
+		} catch {
+			return;
+		}
+		if (!EXTERNAL_SCHEMES.includes(parsed.protocol.replace(":", ""))) return;
+		void this.handleLinkClick(parsed.href);
+	}
+
+	/**
+	 * Queues one clicked URL on a cache miss. The plugin does not fetch: the
+	 * job file is carried to the gateway, which fetches and stores the
+	 * document and writes a completion record back. Never throws: a failure
+	 * to queue must not break the click.
+	 * @param {string} url
+	 * @returns {Promise<void>}
+	 */
+	async handleLinkClick(url) {
+		if (!this.queue) return;
+		try {
+			const outcome = await this.queue.queueOnMiss(url);
+			if (outcome === "queued") {
+				new Notice("Queued via spool");
+			}
+		} catch (error) {
+			console.warn("[obsidian-rrcp] link queueing failed", error);
+		}
+	}
+
+	/**
 	 * Drains inbound fetch completion records into the URL cache. Runs on a
-	 * slow interval; errors stay non-fatal.
+	 * slow interval; errors stay non-fatal. The gateway fetches; these
+	 * records are its back-channel (docs/reader.md §9.1). Each processed
+	 * record surfaces as a non-intrusive notice (proposal §3.4).
 	 * @returns {Promise<void>}
 	 */
 	async drainCompletions() {
@@ -138,6 +199,15 @@ export default class RrcpPlugin extends Plugin {
 			const { processed } = await this.queue.drainCompletions();
 			for (const record of processed) {
 				console.info("[obsidian-rrcp] fetch completion", record);
+				if (record.state === "DONE") {
+					new Notice(`Saved for later: ${record.url}`);
+				} else if (record.state === "REVERIFY") {
+					new Notice(`Already saved: ${record.url}`);
+				} else if (record.state === "NEEDS_BROWSER") {
+					new Notice(`Needs a browser: ${record.url}`);
+				} else {
+					new Notice(`Fetch failed: ${record.url}`);
+				}
 			}
 		} catch (error) {
 			console.warn("[obsidian-rrcp] completion drain failed", error);

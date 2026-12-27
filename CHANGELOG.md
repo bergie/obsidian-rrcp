@@ -12,3 +12,5 @@
 - URL canonicalization and the 64-bit FNV-1a `url_hash`, matching the gateway's normalization.
 - URL cache in `var/cache/url.tsv`, sorted ascending by hash for binary-search lookups.
 - Fetch queue listener: `reader/fetch` job files with per-route sequence numbers in `spool/out/fetch/`, and a completion drain that caches `DONE` and `REVERIFY` documents and removes processed records from `spool/in/fetch/`.
+- External link interception: a click on an `http`, `https`, `gemini`, or `bon` link queues a fetch job on a cache miss, deduplicated by canonical hash. The link itself opens normally. The gateway fetches; the plugin never touches the network for page retrieval.
+- Non-intrusive completion notices for fetched, reverified, browser-gated, and failed fetches.
