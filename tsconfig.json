@@ -9,6 +9,6 @@
 		"strict": true,
 		"types": ["node"]
 	},
-	"include": ["src/**/*.js", "test/**/*.js"],
+	"include": ["src/**/*.js", "src/**/*.d.ts", "test/**/*.js"],
 	"exclude": ["main.js"]
 }

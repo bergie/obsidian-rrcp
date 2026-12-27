@@ -17,6 +17,7 @@ all: main.js
 main.js: $(UI) node_modules/.install-stamp
 	$(BIN)/esbuild src/main.js --bundle --outfile=$@ \
 		--format=cjs --platform=browser --charset=utf8 \
+		--alias:node:fs/promises=./src/shims/node-fs-promises.js \
 		--external:obsidian --external:electron
 
 node_modules/.install-stamp: package.json
