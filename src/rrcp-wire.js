@@ -83,6 +83,7 @@ const typedAuth = /** @type {{
 	SharePolicy: SharePolicyStatic,
 	ProvisionedCaps: { create(ownerHash: Uint8Array, salt: Uint8Array, ownerPublicKey: Uint8Array, identityHash: Uint8Array, options?: { share?: string | null, caps?: Record<string, string> }): Promise<{ mint(relation: string): Promise<string> }> },
 	MissingCapError: typeof Error,
+	RELATION_READ: string,
 	RELATION_WRITE: string,
 	shareObject: (share: string) => string,
 }} */ (/** @type {any} */ (authSource));
@@ -109,6 +110,8 @@ export const SharePolicy = typedAuth.SharePolicy;
 export const ProvisionedCaps = typedAuth.ProvisionedCaps;
 /** Thrown when a read-only mount cannot mint a required cap. */
 export const MissingCapError = typedAuth.MissingCapError;
+/** The read relation. */
+export const RELATION_READ = typedAuth.RELATION_READ;
 /** The write relation. */
 export const RELATION_WRITE = typedAuth.RELATION_WRITE;
 /** The Dacar object id of a sync share. */
